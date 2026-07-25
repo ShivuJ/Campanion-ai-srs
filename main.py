@@ -10,9 +10,11 @@ Controls:
     r  -> start recording
     s  -> stop recording
 """
-
+import append
 import cv2
 import time
+import mediapipe as mp
+from matplotlib.typing import RGBColorType
 
 
 class CameraStream:
@@ -92,6 +94,7 @@ def main():
     camera = CameraStream(source=0)
     fps_counter = FPSCounter()
     recorder = ClipRecorder(frame_size=(camera.width, camera.height), fps=20.0, output_path="clip.mp4")
+    detector = FaceMeshDetector()
 
     window_name = "Companion AI - Camera Feed"
 
@@ -105,6 +108,9 @@ def main():
                 continue
 
             fps = fps_counter.tick()
+
+            #FPS unaffected by drawing
+            results = detector.process(frame)
 
             # Save the CLEAN frame (no overlay) so recorded footage isn't polluted with debug text.
             recorder.write(frame)
@@ -120,6 +126,13 @@ def main():
                 (0, 255, 0),
                 2,
             )
+
+            landmark_points = detector.get_landmarks_points(results, camera.width, camera.height)
+
+            if landmark_points is not None:
+                for point in landmark_points:
+                    cv2.circle(display_frame, point, 1, (0, 255, 0), -1)
+
             if recorder.is_recording:
                 cv2.circle(display_frame, (camera.width - 30, 30), 10, (0, 0, 255), -1)
 
@@ -132,13 +145,38 @@ def main():
                 recorder.start()
             elif key == ord("s"):
                 recorder.stop()
-            else:
-                cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE)
+
+            if cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1:
+                break
 
     finally:
         recorder.release()
         camera.release()
         cv2.destroyAllWindows()
+
+class FaceMeshDetector:
+
+    def __init__(self):
+        self.face_mesh = mp.solutions.face_mesh.FaceMesh(
+        static_image_mode = False,
+        max_num_faces = 1,
+        refine_landmarks = True,
+        min_detection_confidence = 0.5)
+
+    def process(self, frame):
+        results = self.face_mesh.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        return results
+
+    def get_landmarks_points(self, results, frame_width, frame_height):
+        if results.multi_face_landmarks:
+            landmarks_list = results.multi_face_landmarks[0].landmark
+            points = []
+            for point in landmarks_list:
+                pixel_x = int(point.x * frame_width)
+                pixel_y = int(point.y * frame_height)
+                points.append([pixel_x, pixel_y])
+            return points
+        return None
 
 
 if __name__ == "__main__":
